@@ -145,6 +145,8 @@ final class UnlockAgent {
     private var typingDisabled = false
     private let gracePeriod: TimeInterval = 10   // ignore wakes right after you lock on purpose
     private var observers: [NSObjectProtocol] = []
+    private var displayAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+    private var pollTimer: Timer?
 
     init(options: Options) {
         var o = options
@@ -173,13 +175,31 @@ final class UnlockAgent {
         observers.append(workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [unowned self] _ in
             self.trigger("Mac woke from sleep")
         })
+        // Backup for the notifications above: check once a second whether the
+        // display went to sleep and came back.
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [unowned self] _ in
+            let asleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+            guard asleep != self.displayAsleep else { return }
+            self.displayAsleep = asleep
+            if asleep {
+                stamp("display went to sleep")
+            } else {
+                self.trigger("display woke (detected by polling)")
+            }
+        }
         stamp("agent running (screen \(isLocked ? "locked" : "unlocked"))")
     }
 
     private func trigger(_ reason: String) {
-        guard isLocked || screenIsLocked() else { return }
+        guard isLocked || screenIsLocked() else {
+            stamp("\(reason): screen is unlocked, nothing to do")
+            return
+        }
         isLocked = true
-        guard scanTask == nil else { return }
+        guard scanTask == nil else {
+            stamp("\(reason): already scanning")
+            return
+        }
         guard !typingDisabled else {
             stamp("\(reason): skipped, auto-unlock is paused until you unlock manually")
             return
@@ -250,6 +270,10 @@ func runAgent(_ options: Options) -> Never {
     if !FileManager.default.fileExists(atPath: options.store.path) {
         stamp("no face enrolled at \(options.store.path); run `faceunlock enroll`")
     }
+
+    // Background tools don't always get workspace sleep/wake notifications
+    // unless the app object exists.
+    _ = NSApplication.shared
 
     let agent = UnlockAgent(options: options)
     agent.start()
