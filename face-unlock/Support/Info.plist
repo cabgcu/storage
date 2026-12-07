@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>local.faceunlock.cli</string>
+    <string>local.faceunlock</string>
     <key>CFBundleName</key>
     <string>faceunlock</string>
     <key>NSCameraUsageDescription</key>

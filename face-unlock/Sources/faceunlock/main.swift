@@ -26,6 +26,17 @@ do {
     case "reset":
         try reset(options)
         exit(0)
+    case "set-password":
+        try setPassword()
+        exit(0)
+    case "forget-password":
+        forgetPassword()
+        exit(0)
+    case "unlock-test":
+        try unlockTest()
+        exit(0)
+    case "agent":
+        runAgent(options)
     default:
         say("Unknown command: \(command)\n")
         print(usageText)

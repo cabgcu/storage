@@ -73,12 +73,60 @@ automatically.
   don't share it.
 - Treat this as a convenience, never as stronger than your password.
 
-## Step 2: what this can plug into
+## Step 2: unlock the lock screen
 
-`verify` answers through its exit code, so wrappers stay simple. Options:
+A background agent watches for the screen to lock. When the display wakes on a
+locked screen (you open the lid, or press a key after the display slept), it
+looks for your face for up to 20 seconds. If you match and blink, it types your
+Mac password, saved in your login keychain, into the lock screen.
 
-| Approach | Unlocks after sleep/lock? | Notes |
-|---|---|---|
-| Authorization plugin | Probably not | As far as I know, macOS 11+ doesn't run plugins at the lock screen. With FileVault on, your boot password logs you straight in, so the login window rarely appears. |
-| Lock-screen helper | Yes | A background agent runs `verify` when the screen locks and types your password, stored in the Keychain. Works, but it's a hack and needs Accessibility permission. |
-| Apple Watch unlock | Yes | Built into macOS and the most secure option. |
+### Install
+
+```bash
+./install.sh
+```
+
+It builds the app, installs `~/Applications/FaceUnlock.app`, asks for your Mac
+password (checked before saving) and starts the agent. Run it again after every
+code change; it asks for the password again because the app's signature changes.
+
+### Test the typing first
+
+macOS may block typed keys at the lock screen. Check that on its own:
+
+```bash
+~/Applications/FaceUnlock.app/Contents/MacOS/faceunlock unlock-test
+```
+
+Lock the screen when it says to. About 8 seconds later the Mac should unlock by
+itself. Back in Terminal it prints SUCCESS or FAILED. Terminal needs
+Accessibility permission for this test.
+
+### See what the agent is doing
+
+```bash
+tail -f ~/Library/Logs/faceunlock.log
+```
+
+### Safety rules built in
+
+- It ignores wakes in the first 10 seconds after you lock, so locking on purpose
+  doesn't immediately unlock again.
+- It types only if the system reports the screen as locked at that moment.
+- If the Mac is still locked after typing, it stops trying until you unlock by
+  hand. Repeated wrong passwords could lock your account.
+- The Keychain is read without prompts. Nothing pops up at the lock screen.
+
+### Limits
+
+- After a restart you still type your password (FileVault).
+- If the display stays on after you lock, there's no wake event, so nothing
+  happens until the display sleeps and wakes.
+- A video of you on a phone can pass the blink check.
+
+### Uninstall
+
+```bash
+./uninstall.sh          # keeps your enrolled face
+./uninstall.sh --all    # also deletes it
+```

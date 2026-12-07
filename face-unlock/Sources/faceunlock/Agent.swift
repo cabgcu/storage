@@ -1,0 +1,260 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import OpenDirectory
+import Security
+
+// MARK: - Password storage (login keychain)
+
+enum PasswordStore {
+    private static let service = "local.faceunlock"
+
+    private static func baseQuery(_ account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: account]
+    }
+
+    static func save(_ password: String, account: String) throws {
+        SecItemDelete(baseQuery(account) as CFDictionary)
+        var item = baseQuery(account)
+        item[kSecValueData as String] = Data(password.utf8)
+        item[kSecAttrLabel as String] = "FaceUnlock login password"
+        let status = SecItemAdd(item as CFDictionary, nil)
+        guard status == errSecSuccess else { throw CLIError("Could not save to Keychain (error \(status)).") }
+    }
+
+    /// Never shows a Keychain prompt: at the lock screen nobody could answer it.
+    static func load(account: String) throws -> String {
+        var query = baseQuery(account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data,
+              let password = String(data: data, encoding: .utf8) else {
+            throw CLIError("Could not read the saved password from Keychain (error \(status)). Run `faceunlock set-password` with the installed app.")
+        }
+        return password
+    }
+
+    static func delete(account: String) -> Bool {
+        SecItemDelete(baseQuery(account) as CFDictionary) == errSecSuccess
+    }
+}
+
+enum PasswordCheck {
+    case correct, wrong, unknown
+}
+
+/// Checks a password against the local account, so we never save a wrong one.
+func checkLoginPassword(_ password: String, user: String) -> PasswordCheck {
+    guard let node = try? ODNode(session: ODSession.default(), type: ODNodeType(kODNodeTypeLocalNodes)),
+          let record = try? node.record(withRecordType: kODRecordTypeUsers, name: user, attributes: nil) else {
+        return .unknown
+    }
+    return (try? record.verifyPassword(password)) != nil ? .correct : .wrong
+}
+
+// MARK: - Screen state and typing
+
+func screenIsLocked() -> Bool {
+    guard let info = CGSessionCopyCurrentDictionary() as NSDictionary? as? [String: Any] else { return false }
+    return (info["CGSSessionScreenIsLocked"] as? Bool) ?? false
+}
+
+enum KeyTyper {
+    static func type(_ text: String) {
+        let source = CGEventSource(stateID: .hidSystemState)
+        for unit in text.utf16 {
+            var character = unit
+            for keyDown in [true, false] {
+                guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown) else { continue }
+                event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &character)
+                event.post(tap: .cghidEventTap)
+                usleep(12_000)
+            }
+        }
+    }
+
+    static func pressReturn() {
+        let source = CGEventSource(stateID: .hidSystemState)
+        for keyDown in [true, false] {
+            CGEvent(keyboardEventSource: source, virtualKey: 0x24, keyDown: keyDown)?.post(tap: .cghidEventTap)
+            usleep(12_000)
+        }
+    }
+}
+
+private func stamp(_ message: String) {
+    let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
+    say("[\(time)] \(message)")
+}
+
+// MARK: - Commands
+
+func setPassword() throws {
+    let user = NSUserName()
+    guard let raw = getpass("Mac login password for \(user): ") else { throw CLIError("No password entered.") }
+    let password = String(cString: raw)
+    guard !password.isEmpty else { throw CLIError("No password entered.") }
+
+    switch checkLoginPassword(password, user: user) {
+    case .correct: break
+    case .wrong: throw CLIError("That isn't your login password. Nothing was saved.")
+    case .unknown: say("warning: could not check the password with the system; saving it anyway.")
+    }
+    try PasswordStore.save(password, account: user)
+    say("Saved to your login keychain (item \"FaceUnlock login password\").")
+}
+
+func forgetPassword() {
+    say(PasswordStore.delete(account: NSUserName()) ? "Removed the saved password." : "No saved password found.")
+}
+
+/// Tests only the typing part: lock the screen, and it types your saved password.
+func unlockTest() throws {
+    let password = try PasswordStore.load(account: NSUserName())
+    if !CGPreflightPostEventAccess() {
+        _ = CGRequestPostEventAccess()
+        throw CLIError("Allow your terminal app in System Settings > Privacy & Security > Accessibility, then run this again.")
+    }
+    say("Lock your screen now (Control-Command-Q). About 8 seconds after it locks, I'll type your password.")
+    let start = Date()
+    while !screenIsLocked() {
+        guard Date().timeIntervalSince(start) < 60 else { throw CLIError("The screen didn't lock within 60 seconds.") }
+        Thread.sleep(forTimeInterval: 0.5)
+    }
+    Thread.sleep(forTimeInterval: 8)
+    guard screenIsLocked() else { throw CLIError("Screen was unlocked before the test ran.") }
+    KeyTyper.type(password)
+    KeyTyper.pressReturn()
+    Thread.sleep(forTimeInterval: 4)
+    say(screenIsLocked() ? "FAILED: the screen is still locked, so macOS ignored the typed keys."
+                         : "SUCCESS: typing the password unlocked the screen.")
+}
+
+// MARK: - Background agent
+
+final class UnlockAgent {
+    private var options: Options
+    private var isLocked = screenIsLocked()
+    private var lockedAt: Date?
+    private var scanTask: Task<Void, Never>?
+    private var typingDisabled = false
+    private let gracePeriod: TimeInterval = 10   // ignore wakes right after you lock on purpose
+    private var observers: [NSObjectProtocol] = []
+
+    init(options: Options) {
+        var o = options
+        o.timeout = 20
+        o.requireBlink = true
+        self.options = o
+    }
+
+    func start() {
+        let distributed = DistributedNotificationCenter.default()
+        observers.append(distributed.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [unowned self] _ in
+            self.isLocked = true
+            self.lockedAt = Date()
+            stamp("screen locked")
+        })
+        observers.append(distributed.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [unowned self] _ in
+            self.isLocked = false
+            self.typingDisabled = false
+            self.scanTask?.cancel()
+            stamp("screen unlocked")
+        })
+        let workspace = NSWorkspace.shared.notificationCenter
+        observers.append(workspace.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [unowned self] _ in
+            self.trigger("display woke")
+        })
+        observers.append(workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [unowned self] _ in
+            self.trigger("Mac woke from sleep")
+        })
+        stamp("agent running (screen \(isLocked ? "locked" : "unlocked"))")
+    }
+
+    private func trigger(_ reason: String) {
+        guard isLocked || screenIsLocked() else { return }
+        isLocked = true
+        guard scanTask == nil else { return }
+        guard !typingDisabled else {
+            stamp("\(reason): skipped, auto-unlock is paused until you unlock manually")
+            return
+        }
+        if let lockedAt, Date().timeIntervalSince(lockedAt) < gracePeriod {
+            stamp("\(reason): skipped, the screen was locked only seconds ago")
+            return
+        }
+        stamp("\(reason): looking for your face")
+        let options = self.options
+        scanTask = Task.detached {
+            let matched: Bool
+            do {
+                matched = try await verify(options)
+            } catch {
+                stamp("scan error: \(error)")
+                matched = false
+            }
+            DispatchQueue.main.async { self.scanFinished(matched: matched) }
+        }
+    }
+
+    private func scanFinished(matched: Bool) {
+        scanTask = nil
+        guard matched else {
+            stamp("no match, type your password as usual")
+            return
+        }
+        guard isLocked, screenIsLocked() else {
+            stamp("matched, but the screen is no longer locked; not typing anything")
+            return
+        }
+        do {
+            let password = try PasswordStore.load(account: NSUserName())
+            KeyTyper.type(password)
+            KeyTyper.pressReturn()
+            stamp("matched, typed password")
+        } catch {
+            stamp("\(error)")
+            return
+        }
+        // If we're still locked, the password was rejected or the keys were ignored.
+        // Don't keep retrying: repeated wrong passwords can trigger an account lockout.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            if self.isLocked && screenIsLocked() {
+                self.typingDisabled = true
+                stamp("still locked after typing; auto-unlock paused until you unlock manually. If you changed your Mac password, run set-password again.")
+            }
+        }
+    }
+}
+
+func runAgent(_ options: Options) -> Never {
+    if !CGPreflightPostEventAccess() {
+        _ = CGRequestPostEventAccess()
+        stamp("needs Accessibility permission: System Settings > Privacy & Security > Accessibility > FaceUnlock")
+    }
+    Task {
+        let camera = await Camera.requestAccess()
+        stamp(camera ? "camera access OK" : "needs Camera permission: System Settings > Privacy & Security > Camera > FaceUnlock")
+    }
+    do {
+        _ = try PasswordStore.load(account: NSUserName())
+        stamp("saved password found")
+    } catch {
+        stamp("\(error)")
+    }
+    if !FileManager.default.fileExists(atPath: options.store.path) {
+        stamp("no face enrolled at \(options.store.path); run `faceunlock enroll`")
+    }
+
+    let agent = UnlockAgent(options: options)
+    agent.start()
+    withExtendedLifetime(agent) {
+        RunLoop.main.run()
+    }
+    exit(0)
+}

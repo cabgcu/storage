@@ -26,6 +26,10 @@ USAGE
   faceunlock watch   [--threshold X] [--store PATH]
   faceunlock info    [--store PATH]
   faceunlock reset   [--store PATH]
+  faceunlock set-password
+  faceunlock forget-password
+  faceunlock unlock-test
+  faceunlock agent   [--store PATH]
 
 COMMANDS
   enroll   Capture your face and save a template.
@@ -33,6 +37,11 @@ COMMANDS
   watch    Show live match scores, to tune the threshold. Ctrl-C to quit.
   info     Show what is enrolled.
   reset    Delete the enrolled face.
+  set-password     Check your Mac login password and save it in your login keychain.
+  forget-password  Remove the saved password.
+  unlock-test      Lock the screen; it types the saved password to test unlocking.
+  agent            Background mode (run by the LaunchAgent): when the display wakes
+                   on a locked screen, check your face and type your password.
 
 OPTIONS
   --samples N        Samples to capture when enrolling (default 25).
