@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import CoreGraphics
 import Foundation
 import OpenDirectory
@@ -64,25 +65,88 @@ func screenIsLocked() -> Bool {
     return (info["CGSSessionScreenIsLocked"] as? Bool) ?? false
 }
 
+/// Types text by pressing the real keys for each character on the current
+/// keyboard layout (with Shift/Option as needed). Secure password fields can
+/// ignore synthetic "unicode string" events, so those are only a last resort.
 enum KeyTyper {
+    private static let shiftKeyCode: CGKeyCode = 56
+    private static let optionKeyCode: CGKeyCode = 58
+
     static func type(_ text: String) {
         let source = CGEventSource(stateID: .hidSystemState)
-        for unit in text.utf16 {
-            var character = unit
-            for keyDown in [true, false] {
-                guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown) else { continue }
-                event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &character)
-                event.post(tap: .cghidEventTap)
-                usleep(12_000)
+        let keyMap = currentLayoutKeyMap()
+        for character in text {
+            if let (keyCode, flags) = keyMap[character] {
+                press(keyCode, flags: flags, source: source)
+            } else {
+                typeUnicode(character, source: source)
             }
         }
     }
 
     static func pressReturn() {
-        let source = CGEventSource(stateID: .hidSystemState)
-        for keyDown in [true, false] {
-            CGEvent(keyboardEventSource: source, virtualKey: 0x24, keyDown: keyDown)?.post(tap: .cghidEventTap)
-            usleep(12_000)
+        press(0x24, flags: [], source: CGEventSource(stateID: .hidSystemState))
+    }
+
+    /// Characters the current layout can type, mapped to key code + modifiers.
+    static func currentLayoutKeyMap() -> [Character: (CGKeyCode, CGEventFlags)] {
+        guard let inputSource = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let layoutPointer = TISGetInputSourceProperty(inputSource, kTISPropertyUnicodeKeyLayoutData) else {
+            return [:]
+        }
+        let layoutData = Unmanaged<CFData>.fromOpaque(layoutPointer).takeUnretainedValue() as Data
+        let modifierCombos: [(UInt32, CGEventFlags)] = [
+            (0, []),
+            (UInt32(shiftKey >> 8) & 0xFF, .maskShift),
+            (UInt32(optionKey >> 8) & 0xFF, .maskAlternate),
+            (UInt32((shiftKey | optionKey) >> 8) & 0xFF, [.maskShift, .maskAlternate]),
+        ]
+        var map: [Character: (CGKeyCode, CGEventFlags)] = [:]
+        layoutData.withUnsafeBytes { raw in
+            guard let layout = raw.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return }
+            for (modifiers, flags) in modifierCombos {
+                for keyCode in 0..<128 {
+                    var deadKeyState: UInt32 = 0
+                    var length = 0
+                    var chars = [UniChar](repeating: 0, count: 4)
+                    let status = UCKeyTranslate(layout, UInt16(keyCode), UInt16(kUCKeyActionDown),
+                                                modifiers, UInt32(LMGetKbdType()),
+                                                OptionBits(1 << kUCKeyTranslateNoDeadKeysBit),
+                                                &deadKeyState, chars.count, &length, &chars)
+                    guard status == noErr, length == 1,
+                          let character = String(utf16CodeUnits: chars, count: length).first,
+                          map[character] == nil else { continue }
+                    map[character] = (CGKeyCode(keyCode), flags)
+                }
+            }
+        }
+        return map
+    }
+
+    private static func post(_ keyCode: CGKeyCode, down: Bool, flags: CGEventFlags, source: CGEventSource?) {
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down) else { return }
+        event.flags = flags
+        event.post(tap: .cghidEventTap)
+        usleep(15_000)
+    }
+
+    private static func press(_ keyCode: CGKeyCode, flags: CGEventFlags, source: CGEventSource?) {
+        var held: CGEventFlags = []
+        if flags.contains(.maskShift) { held.insert(.maskShift); post(shiftKeyCode, down: true, flags: held, source: source) }
+        if flags.contains(.maskAlternate) { held.insert(.maskAlternate); post(optionKeyCode, down: true, flags: held, source: source) }
+        post(keyCode, down: true, flags: held, source: source)
+        post(keyCode, down: false, flags: held, source: source)
+        if flags.contains(.maskAlternate) { held.remove(.maskAlternate); post(optionKeyCode, down: false, flags: held, source: source) }
+        if flags.contains(.maskShift) { held.remove(.maskShift); post(shiftKeyCode, down: false, flags: held, source: source) }
+    }
+
+    private static func typeUnicode(_ character: Character, source: CGEventSource?) {
+        var units = Array(String(character).utf16)
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
+            event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
+            event.post(tap: .cghidEventTap)
+            usleep(15_000)
         }
     }
 }
