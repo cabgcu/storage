@@ -15,7 +15,14 @@ echo "==> Building"
 swift build -c release
 
 echo "==> Installing $APP"
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+stop_agent() {
+  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+  for _ in $(seq 1 20); do
+    launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || return 0
+    sleep 0.5
+  done
+}
+stop_agent
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 cp .build/release/faceunlock "$BIN"
@@ -49,7 +56,15 @@ cat > "$PLIST" <<PLIST
 </dict>
 </plist>
 PLIST
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
+stop_agent
+for attempt in 1 2 3; do
+  if launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null; then break; fi
+  if [ "$attempt" = 3 ]; then
+    echo "Could not start the agent. Try: launchctl bootstrap gui/$(id -u) \"$PLIST\"" >&2
+    exit 1
+  fi
+  sleep 2
+done
 
 cat <<MSG
 
