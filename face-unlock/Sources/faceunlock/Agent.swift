@@ -314,6 +314,10 @@ final class UnlockAgent {
             stamp("matched, but the screen is no longer locked; not typing anything")
             return
         }
+        guard CGPreflightPostEventAccess() else {
+            stamp("matched, but FaceUnlock is not allowed to type: turn it on in System Settings > Privacy & Security > Accessibility, then restart the agent")
+            return
+        }
         do {
             let password = try PasswordStore.load(account: NSUserName())
             KeyTyper.prepareField()
