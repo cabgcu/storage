@@ -52,7 +52,7 @@ final class FaceAnalyzer {
         let qualityRequest = VNDetectFaceCaptureQualityRequest()
         qualityRequest.inputFaceObservations = [face]
         try handler.perform([qualityRequest])
-        let quality = qualityRequest.results?.first?.faceCaptureQuality?.floatValue ?? 0
+        let quality = qualityRequest.results?.first?.faceCaptureQuality ?? 0
 
         let imageSize = CGSize(width: CVPixelBufferGetWidth(pixelBuffer),
                                height: CVPixelBufferGetHeight(pixelBuffer))
