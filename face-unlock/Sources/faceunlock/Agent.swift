@@ -84,6 +84,23 @@ enum KeyTyper {
         }
     }
 
+    /// Wakes the lock screen's password field and clears it. On a freshly woken
+    /// Mac the first key press only reveals the field, so a password typed straight
+    /// away would lose its first character.
+    static func prepareField() {
+        let source = CGEventSource(stateID: .hidSystemState)
+        post(shiftKeyCode, down: true, flags: .maskShift, source: source)
+        post(shiftKeyCode, down: false, flags: [], source: source)
+        usleep(700_000)
+        let aKey = currentLayoutKeyMap()["a"]?.0 ?? 0
+        post(55, down: true, flags: .maskCommand, source: source)          // Command down
+        post(aKey, down: true, flags: .maskCommand, source: source)        // Command-A: select all
+        post(aKey, down: false, flags: .maskCommand, source: source)
+        post(55, down: false, flags: [], source: source)                   // Command up
+        press(0x33, flags: [], source: source)                             // Delete
+        usleep(200_000)
+    }
+
     static func pressReturn() {
         press(0x24, flags: [], source: CGEventSource(stateID: .hidSystemState))
     }
@@ -192,6 +209,7 @@ func unlockTest() throws {
     }
     Thread.sleep(forTimeInterval: 8)
     guard screenIsLocked() else { throw CLIError("Screen was unlocked before the test ran.") }
+    KeyTyper.prepareField()
     KeyTyper.type(password)
     KeyTyper.pressReturn()
     Thread.sleep(forTimeInterval: 4)
@@ -298,6 +316,7 @@ final class UnlockAgent {
         }
         do {
             let password = try PasswordStore.load(account: NSUserName())
+            KeyTyper.prepareField()
             KeyTyper.type(password)
             KeyTyper.pressReturn()
             stamp("matched, typed password")
