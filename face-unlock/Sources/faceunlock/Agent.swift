@@ -102,14 +102,14 @@ enum KeyTyper {
         let source = CGEventSource(stateID: .hidSystemState)
         post(shiftKeyCode, down: true, flags: .maskShift, source: source)
         post(shiftKeyCode, down: false, flags: [], source: source)
-        usleep(700_000)
+        usleep(400_000)
         let aKey = currentLayoutKeyMap()["a"]?.0 ?? 0
         post(55, down: true, flags: .maskCommand, source: source)          // Command down
         post(aKey, down: true, flags: .maskCommand, source: source)        // Command-A: select all
         post(aKey, down: false, flags: .maskCommand, source: source)
         post(55, down: false, flags: [], source: source)                   // Command up
         press(0x33, flags: [], source: source)                             // Delete
-        usleep(200_000)
+        usleep(100_000)
     }
 
     static func pressReturn() {
@@ -155,7 +155,7 @@ enum KeyTyper {
         guard let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down) else { return }
         event.flags = flags
         event.post(tap: .cghidEventTap)
-        usleep(15_000)
+        usleep(4_000)
     }
 
     private static func press(_ keyCode: CGKeyCode, flags: CGEventFlags, source: CGEventSource?) {

@@ -42,7 +42,12 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         let input = try AVCaptureDeviceInput(device: device)
 
         session.beginConfiguration()
-        session.sessionPreset = .high
+        // Small frames are plenty for a face at laptop distance and are processed
+        // much faster, which means quicker matches and fewer missed blinks.
+        for preset in [AVCaptureSession.Preset.vga640x480, .hd1280x720, .high] where session.canSetSessionPreset(preset) {
+            session.sessionPreset = preset
+            break
+        }
         guard session.canAddInput(input) else { throw CameraError.cannotConfigure }
         session.addInput(input)
         output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]

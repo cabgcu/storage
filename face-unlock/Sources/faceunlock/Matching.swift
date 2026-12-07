@@ -87,7 +87,7 @@ struct BlinkDetector {
         guard openness > 0 else { return }
         recent.append(openness)
         if recent.count > 30 { recent.removeFirst() }
-        guard recent.count >= 5 else { return }
+        guard recent.count >= 3 else { return }
 
         // The 80th percentile of recent frames approximates "eyes open".
         let sorted = recent.sorted()

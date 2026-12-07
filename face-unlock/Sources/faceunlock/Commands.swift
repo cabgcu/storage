@@ -13,7 +13,7 @@ struct Options {
     var timeout: TimeInterval = 8
     var requireBlink = true
     var threshold: Float?
-    var requiredMatches = 3
+    var requiredMatches = 2
     var verbose = false
 }
 
@@ -190,7 +190,7 @@ func verify(_ o: Options) async throws -> Bool {
 
     for await pixelBuffer in frames {
         if Date() > deadline { break }
-        guard let frame = try? analyzer.analyze(pixelBuffer) else { continue }
+        guard let frame = try? analyzer.analyze(pixelBuffer, measureQuality: false) else { continue }
         blink.add(frame.eyeOpenness)
         let score = Matcher.score(frame.embedding, against: template.embeddings)
         bestScore = min(bestScore ?? score, score)

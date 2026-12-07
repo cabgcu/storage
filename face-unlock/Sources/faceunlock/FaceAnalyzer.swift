@@ -32,7 +32,7 @@ final class FaceAnalyzer {
         self.embedder = embedder
     }
 
-    func analyze(_ pixelBuffer: CVPixelBuffer) throws -> FaceFrame {
+    func analyze(_ pixelBuffer: CVPixelBuffer, measureQuality: Bool = true) throws -> FaceFrame {
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
 
         let landmarksRequest = VNDetectFaceLandmarksRequest()
@@ -49,10 +49,13 @@ final class FaceAnalyzer {
         let roll = face.roll?.floatValue ?? 0
         guard abs(yaw) < 0.45, abs(roll) < 0.45 else { throw FrameIssue.badPose }
 
-        let qualityRequest = VNDetectFaceCaptureQualityRequest()
-        qualityRequest.inputFaceObservations = [face]
-        try handler.perform([qualityRequest])
-        let quality = qualityRequest.results?.first?.faceCaptureQuality ?? 0
+        var quality: Float = 0
+        if measureQuality {
+            let qualityRequest = VNDetectFaceCaptureQualityRequest()
+            qualityRequest.inputFaceObservations = [face]
+            try handler.perform([qualityRequest])
+            quality = qualityRequest.results?.first?.faceCaptureQuality ?? 0
+        }
 
         let imageSize = CGSize(width: CVPixelBufferGetWidth(pixelBuffer),
                                height: CVPixelBufferGetHeight(pixelBuffer))
