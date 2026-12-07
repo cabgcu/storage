@@ -185,6 +185,7 @@ func verify(_ o: Options) async throws -> Bool {
 
     var blink = BlinkDetector()
     var matches = 0
+    var bestScore: Float?
     let deadline = Date().addingTimeInterval(o.timeout)
 
     for await pixelBuffer in frames {
@@ -192,6 +193,7 @@ func verify(_ o: Options) async throws -> Bool {
         guard let frame = try? analyzer.analyze(pixelBuffer) else { continue }
         blink.add(frame.eyeOpenness)
         let score = Matcher.score(frame.embedding, against: template.embeddings)
+        bestScore = min(bestScore ?? score, score)
         if score <= threshold { matches += 1 }
         if o.verbose {
             say("  score \(fmt(score)) \(score <= threshold ? "match" : "     ")  eyes \(fmt(frame.eyeOpenness))  blinked \(blink.blinked)")
@@ -201,9 +203,8 @@ func verify(_ o: Options) async throws -> Bool {
         }
     }
 
-    if o.verbose {
-        say("  timed out: \(matches) matching frames, blink \(blink.blinked ? "seen" : "not seen")")
-    }
+    let scoreText = bestScore.map { "best score \(fmt($0)) (threshold \(fmt(threshold)))" } ?? "no usable face seen"
+    say("  timed out after \(Int(o.timeout))s: \(scoreText), \(matches) matching frames, blink \(blink.blinked ? "seen" : "NOT seen")")
     return false
 }
 
