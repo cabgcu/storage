@@ -28,6 +28,9 @@ mkdir -p "$APP/Contents/MacOS"
 cp .build/release/faceunlock "$BIN"
 cp Support/App-Info.plist "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP"
+# The new signature makes any old Accessibility grant stale; clear it so it can be re-granted.
+tccutil reset Accessibility local.faceunlock >/dev/null 2>&1 || true
+tccutil reset PostEvent local.faceunlock >/dev/null 2>&1 || true
 
 if [ ! -f "$TEMPLATE" ]; then
   echo "==> No face enrolled yet"
@@ -66,15 +69,14 @@ for attempt in 1 2 3; do
   sleep 2
 done
 
+open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
 cat <<MSG
 
-Installed. Now:
-  1. Allow FaceUnlock when macOS asks for Camera and Accessibility access.
-     (Or: System Settings > Privacy & Security > Accessibility > turn on FaceUnlock.)
-  2. Restart the agent so it picks up the permissions:
+Installed. One more step (needed after every install):
+  1. In the Accessibility settings that just opened, click +, press Command-Shift-G,
+     enter ~/Applications/FaceUnlock.app, click Open, and make sure it's switched on.
+  2. Restart the agent:
        launchctl kickstart -k gui/$(id -u)/$LABEL
-  3. Watch what it does:
-       tail -f "$LOG"
-  4. Lock the screen (Control-Command-Q), wait 15 seconds, let the display sleep
-     or close and reopen the lid, then look at the camera and blink.
+  3. Check it says "accessibility yes":
+       tail -5 "$LOG"
 MSG

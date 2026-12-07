@@ -60,6 +60,17 @@ func checkLoginPassword(_ password: String, user: String) -> PasswordCheck {
 
 // MARK: - Screen state and typing
 
+/// Accessibility (what System Settings shows) or the narrower "post events" grant.
+func canType() -> Bool {
+    AXIsProcessTrusted() || CGPreflightPostEventAccess()
+}
+
+func requestTypingPermission() {
+    let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+    _ = AXIsProcessTrustedWithOptions(options)
+    _ = CGRequestPostEventAccess()
+}
+
 func screenIsLocked() -> Bool {
     guard let info = CGSessionCopyCurrentDictionary() as NSDictionary? as? [String: Any] else { return false }
     return (info["CGSSessionScreenIsLocked"] as? Bool) ?? false
@@ -197,8 +208,8 @@ func forgetPassword() {
 /// Tests only the typing part: lock the screen, and it types your saved password.
 func unlockTest() throws {
     let password = try PasswordStore.load(account: NSUserName())
-    if !CGPreflightPostEventAccess() {
-        _ = CGRequestPostEventAccess()
+    if !canType() {
+        requestTypingPermission()
         throw CLIError("Allow your terminal app in System Settings > Privacy & Security > Accessibility, then run this again.")
     }
     say("Lock your screen now (Control-Command-Q). About 8 seconds after it locks, I'll type your password.")
@@ -314,7 +325,7 @@ final class UnlockAgent {
             stamp("matched, but the screen is no longer locked; not typing anything")
             return
         }
-        guard CGPreflightPostEventAccess() else {
+        guard canType() else {
             stamp("matched, but FaceUnlock is not allowed to type: turn it on in System Settings > Privacy & Security > Accessibility, then restart the agent")
             return
         }
@@ -340,8 +351,9 @@ final class UnlockAgent {
 }
 
 func runAgent(_ options: Options) -> Never {
-    if !CGPreflightPostEventAccess() {
-        _ = CGRequestPostEventAccess()
+    stamp("permissions: accessibility \(AXIsProcessTrusted() ? "yes" : "no"), post events \(CGPreflightPostEventAccess() ? "yes" : "no")")
+    if !canType() {
+        requestTypingPermission()
         stamp("needs Accessibility permission: System Settings > Privacy & Security > Accessibility > FaceUnlock")
     }
     Task {
